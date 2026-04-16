@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>A Journey of 55 Steps</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #000;
+      touch-action: none;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    canvas {
+      display: block;
+      margin: 0 auto;
+      touch-action: none;
+    }
+    #rotate-prompt {
+      display: none;
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: #000;
+      color: #fff;
+      font-family: sans-serif;
+      font-size: 18px;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      z-index: 9999;
+      flex-direction: column;
+      gap: 16px;
+    }
+    #rotate-prompt .icon { font-size: 48px; }
+    #start-overlay {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 100;
+      background: linear-gradient(180deg, #87CEEB 0%, #B8E6B8 60%, #7CB342 70%, #558B2F 100%);
+    }
+    #start-content {
+      text-align: center;
+      font-family: 'Segoe UI', sans-serif;
+    }
+    #start-title-sub, #start-title-sub2 {
+      font-size: 14px;
+      color: #5a3e2b;
+      letter-spacing: 3px;
+    }
+    #start-title-num {
+      font-size: 72px;
+      font-weight: bold;
+      color: #2d5016;
+      text-shadow: 2px 2px 0 #a8d08d;
+      line-height: 1;
+      margin: 8px 0;
+    }
+    #password-input {
+      display: block;
+      margin: 30px auto 0;
+      padding: 12px 20px;
+      font-size: 16px;
+      text-align: center;
+      border: 2px solid #8B7355;
+      border-radius: 6px;
+      outline: none;
+      width: 220px;
+      font-family: inherit;
+    }
+    #password-input:focus { border-color: #5a3e2b; }
+    #start-hint {
+      margin-top: 12px;
+      font-size: 12px;
+      color: #8B7355;
+    }
+    #start-error {
+      margin-top: 8px;
+      font-size: 13px;
+      color: #c0392b;
+      min-height: 20px;
+    }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-8px); }
+      40%, 80% { transform: translateX(8px); }
+    }
+    .shake { animation: shake 0.4s ease; }
+  </style>
+</head>
+<body>
+  <div id="rotate-prompt">
+    <div class="icon">📱↔️</div>
+    <div>화면을 가로로 돌려주세요</div>
+  </div>
+  <div id="start-overlay">
+    <div id="start-content">
+      <div id="start-title-sub">A JOURNEY OF</div>
+      <div id="start-title-num">55</div>
+      <div id="start-title-sub2">STEPS</div>
+      <input type="text" id="password-input" placeholder="암호를 입력하세요" autocomplete="off" autocapitalize="off">
+      <div id="start-hint">이름을 입력하면 시작됩니다</div>
+      <div id="start-error"></div>
+    </div>
+  </div>
+  <canvas id="gameCanvas"></canvas>
+  <script>
+    // ===== CONSTANTS =====
+    const GAME_W = 800;
+    const GAME_H = 450;
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const JUMP_FORCE = 550;
+    const GRAVITY = 1400;
+
+    // ===== SPRITE LOADING =====
+    const sprites = { walk: null, jump: null, fall: null };
+    let spritesLoaded = 0;
+    const TOTAL_SPRITES = 3;
+    const SPRITE_FRAMES = 5;
+
+    function loadSprite(name, src) {
+      const img = new Image();
+      img.onload = function() {
+        sprites[name] = {
+          img: img,
+          frameW: img.width / SPRITE_FRAMES,
+          frameH: img.height
+        };
+        spritesLoaded++;
+      };
+      img.src = src;
+    }
+
+    loadSprite('walk', 'assets/walk.png');
+    loadSprite('jump', 'assets/jump.png');
+    loadSprite('fall', 'assets/fall.png');
+
+    // ===== RESIZE =====
+    function resize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const rotatePrompt = document.getElementById('rotate-prompt');
+
+      if (w < h && w < 600) {
+        rotatePrompt.style.display = 'flex';
+        canvas.style.display = 'none';
+        return;
+      }
+      rotatePrompt.style.display = 'none';
+      canvas.style.display = 'block';
+
+      const scale = Math.min(w / GAME_W, h / GAME_H);
+      canvas.width = GAME_W;
+      canvas.height = GAME_H;
+      canvas.style.width = (GAME_W * scale) + 'px';
+      canvas.style.height = (GAME_H * scale) + 'px';
+      canvas.style.marginTop = ((h - GAME_H * scale) / 2) + 'px';
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // ===== GAME STATE =====
+    let gameState = 'START';
+
+    // ===== START SCREEN =====
+    const PASSWORD = '안정희';
+    const startOverlay = document.getElementById('start-overlay');
+    const passwordInput = document.getElementById('password-input');
+    const startError = document.getElementById('start-error');
+
+    passwordInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        const val = passwordInput.value.trim();
+        if (val === PASSWORD) {
+          startOverlay.style.display = 'none';
+          gameState = 'RUNNING';
+          passwordInput.blur();
+        } else {
+          startError.textContent = '다시 시도해주세요';
+          passwordInput.classList.add('shake');
+          setTimeout(() => passwordInput.classList.remove('shake'), 400);
+        }
+      }
+    });
+
+    // ===== CHARACTER =====
+    const GROUND_Y = GAME_H * 0.75;
+    const SPRITE_GROUND_OFFSET = 35; // sprite has transparent padding at bottom
+
+    const character = {
+      x: GAME_W * 0.2,
+      y: GROUND_Y,
+      w: 0,
+      h: 0,
+      anim: 'walk',
+      frame: 0,
+      frameTimer: 0,
+      frameSpeed: 0.1,
+      velocityY: 0,
+      isGrounded: true,
+      isInvincible: false,
+      invincibleTimer: 0,
+      blinkTimer: 0,
+      visible: true
+    };
+
+    function updateCharacter(dt) {
+      if (!sprites.walk) return;
+
+      if (character.w === 0) {
+        character.w = sprites.walk.frameW;
+        character.h = sprites.walk.frameH;
+        character.y = GROUND_Y - character.h + SPRITE_GROUND_OFFSET;
+      }
+
+      // Jump / gravity physics
+      if (!character.isGrounded) {
+        character.velocityY += GRAVITY * dt;
+        character.y += character.velocityY * dt;
+
+        // Switch to fall sprite when descending
+        if (character.velocityY > 0 && character.anim === 'jump') {
+          character.anim = 'fall';
+          character.frame = 0;
+          character.frameTimer = 0;
+        }
+
+        if (character.y >= GROUND_Y - character.h + SPRITE_GROUND_OFFSET) {
+          character.y = GROUND_Y - character.h + SPRITE_GROUND_OFFSET;
+          character.velocityY = 0;
+          character.isGrounded = true;
+          character.anim = 'walk';
+          character.frame = 0;
+          character.frameTimer = 0;
+        }
+      }
+
+      // Animate sprite frames
+      character.frameTimer += dt;
+      if (character.frameTimer >= character.frameSpeed) {
+        character.frameTimer -= character.frameSpeed;
+        character.frame = (character.frame + 1) % SPRITE_FRAMES;
+      }
+
+      // Invincibility blink
+      if (character.isInvincible) {
+        character.invincibleTimer -= dt;
+        character.blinkTimer += dt;
+        character.visible = Math.floor(character.blinkTimer / 0.1) % 2 === 0;
+        if (character.invincibleTimer <= 0) {
+          character.isInvincible = false;
+          character.visible = true;
+        }
+      }
+    }
+
+    function renderCharacter() {
+      const spr = sprites[character.anim];
+      if (!spr || !character.visible) return;
+
+      ctx.drawImage(
+        spr.img,
+        character.frame * spr.frameW, 0,
+        spr.frameW, spr.frameH,
+        character.x - character.w / 2,
+        character.y,
+        character.w, character.h
+      );
+    }
+
+    // ===== BACKGROUND =====
+    const SKY_COLORS = [
+      { count: 0,  top: [135,206,235], bot: [184,230,184] },
+      { count: 15, top: [123,184,224], bot: [196,216,154] },
+      { count: 30, top: [232,168,124], bot: [212,167,106] },
+      { count: 45, top: [224,112,80],  bot: [200,120,64]  },
+      { count: 55, top: [224,112,80],  bot: [200,120,64]  }
+    ];
+
+    let bgScrollX = 0;
+
+    function lerpColor(a, b, t) {
+      return [
+        Math.round(a[0] + (b[0] - a[0]) * t),
+        Math.round(a[1] + (b[1] - a[1]) * t),
+        Math.round(a[2] + (b[2] - a[2]) * t)
+      ];
+    }
+
+    function getSkyColors(count) {
+      for (let i = 0; i < SKY_COLORS.length - 1; i++) {
+        const curr = SKY_COLORS[i];
+        const next = SKY_COLORS[i + 1];
+        if (count >= curr.count && count <= next.count) {
+          const t = (count - curr.count) / (next.count - curr.count);
+          return {
+            top: lerpColor(curr.top, next.top, t),
+            bot: lerpColor(curr.bot, next.bot, t)
+          };
+        }
+      }
+      const last = SKY_COLORS[SKY_COLORS.length - 1];
+      return { top: last.top, bot: last.bot };
+    }
+
+    function rgbStr(c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; }
+
+    const mountains = [];
+    for (let i = 0; i < 8; i++) {
+      mountains.push({
+        x: i * 200,
+        w: 150 + Math.random() * 100,
+        h: 60 + Math.random() * 50
+      });
+    }
+
+    const trees = [];
+    for (let i = 0; i < 16; i++) {
+      trees.push({
+        x: i * 100 + Math.random() * 40,
+        h: 30 + Math.random() * 30,
+        w: 15 + Math.random() * 10
+      });
+    }
+
+    function updateBackground(dt, speed) {
+      bgScrollX += speed * dt;
+    }
+
+    function renderBackground(count) {
+      const sky = getSkyColors(count);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+      grad.addColorStop(0, rgbStr(sky.top));
+      grad.addColorStop(1, rgbStr(sky.bot));
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, GAME_W, GROUND_Y);
+
+      const mtnY = GROUND_Y - 20;
+      const mtnScroll = bgScrollX * 0.2;
+      const mtnColor = lerpColor([107,142,35], [80,60,30], count / 55 * 0.5);
+      ctx.fillStyle = rgbStr(mtnColor);
+      ctx.globalAlpha = 0.4;
+      for (const m of mountains) {
+        const mx = ((m.x - mtnScroll) % 1600 + 1600) % 1600 - 200;
+        ctx.beginPath();
+        ctx.moveTo(mx, mtnY);
+        ctx.lineTo(mx + m.w / 2, mtnY - m.h);
+        ctx.lineTo(mx + m.w, mtnY);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      const treeScroll = bgScrollX * 0.5;
+      const treeColor = lerpColor([85,107,47], [60,40,20], count / 55 * 0.5);
+      ctx.fillStyle = rgbStr(treeColor);
+      for (const t of trees) {
+        const tx = ((t.x - treeScroll) % 1600 + 1600) % 1600 - 100;
+        ctx.fillRect(tx + t.w / 2 - 3, GROUND_Y - t.h * 0.4, 6, t.h * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(tx, GROUND_Y - t.h * 0.4);
+        ctx.lineTo(tx + t.w / 2, GROUND_Y - t.h);
+        ctx.lineTo(tx + t.w, GROUND_Y - t.h * 0.4);
+        ctx.fill();
+      }
+
+      const groundColor = lerpColor([139,105,20], [100,70,20], count / 55 * 0.3);
+      ctx.fillStyle = rgbStr(groundColor);
+      ctx.fillRect(0, GROUND_Y, GAME_W, GAME_H - GROUND_Y);
+
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      for (let x = -(bgScrollX % 40); x < GAME_W; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, GROUND_Y);
+        ctx.lineTo(x, GAME_H);
+        ctx.stroke();
+      }
+    }
+
+    // ===== GAME VARIABLES =====
+    let score = 0;
+    const MAX_SCORE = 55;
+    const SPEED_MIN = 216;  // 180 * 1.2
+    const SPEED_MAX = 360;  // 300 * 1.2
+
+    function getGameSpeed() {
+      return SPEED_MIN + (SPEED_MAX - SPEED_MIN) * (score / MAX_SCORE);
+    }
+
+    // ===== INPUT =====
+    function triggerJump() {
+      if (gameState !== 'RUNNING') return;
+      if (!character.isGrounded) return;
+
+      character.isGrounded = false;
+      character.velocityY = -JUMP_FORCE;
+      character.anim = 'jump';
+      character.frame = 0;
+      character.frameTimer = 0;
+    }
+
+    canvas.addEventListener('touchstart', function(e) {
+      e.preventDefault();
+      triggerJump();
+    });
+
+    canvas.addEventListener('mousedown', function(e) {
+      triggerJump();
+    });
+
+    document.addEventListener('keydown', function(e) {
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        triggerJump();
+      }
+    });
+
+    // ===== OBSTACLES =====
+    let obstacles = [];
+    let obstacleTimer = 0;
+    let nextObstacleGap = 2;
+
+    function getMinGap() {
+      return 2.2 - (score / MAX_SCORE) * 1.0;
+    }
+
+    function spawnObstacle() {
+      const types = ['rock', 'stump', 'puddle'];
+      const type = types[Math.floor(Math.random() * types.length)];
+      let w, h;
+      if (type === 'rock') { w = 35; h = 30; }
+      else if (type === 'stump') { w = 30; h = 35; }
+      else { w = 55; h = 12; }
+
+      obstacles.push({
+        type: type,
+        x: GAME_W + 50,
+        y: GROUND_Y - h,
+        w: w,
+        h: h,
+        passed: false
+      });
+
+      const minGap = getMinGap();
+      nextObstacleGap = minGap + Math.random() * 1.2;
+      obstacleTimer = 0;
+    }
+
+    function updateObstacles(dt, speed) {
+      obstacleTimer += dt;
+      if (obstacleTimer >= nextObstacleGap) {
+        spawnObstacle();
+      }
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        obstacles[i].x -= speed * dt;
+
+        if (!obstacles[i].passed && obstacles[i].x + obstacles[i].w < character.x) {
+          obstacles[i].passed = true;
+          score++;
+          if (score >= MAX_SCORE) {
+            gameState = 'ENDING';
+            startEnding();
+            return;
+          }
+        }
+
+        if (obstacles[i].x + obstacles[i].w < -50) {
+          obstacles.splice(i, 1);
+        }
+      }
+    }
+
+    function drawRock(x, y, w, h) {
+      ctx.fillStyle = '#808080';
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.1, y + h);
+      ctx.lineTo(x, y + h * 0.6);
+      ctx.lineTo(x + w * 0.2, y + h * 0.15);
+      ctx.lineTo(x + w * 0.5, y);
+      ctx.lineTo(x + w * 0.8, y + h * 0.1);
+      ctx.lineTo(x + w, y + h * 0.5);
+      ctx.lineTo(x + w * 0.9, y + h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#666';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    function drawStump(x, y, w, h) {
+      ctx.fillStyle = '#8B6914';
+      ctx.fillRect(x + w * 0.15, y + h * 0.3, w * 0.7, h * 0.7);
+      ctx.strokeStyle = '#6B4F12';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + w * 0.15, y + h * 0.3, w * 0.7, h * 0.7);
+      ctx.fillStyle = '#A0822A';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y + h * 0.3, w * 0.45, h * 0.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6B4F12';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y + h * 0.3, w * 0.2, h * 0.07, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = '#7a5c1a';
+      ctx.stroke();
+    }
+
+    function drawPuddle(x, y, w, h) {
+      ctx.fillStyle = '#4a3000';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(100,150,200,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2 - 5, y + h / 2 - 1, w * 0.3, h * 0.25, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function renderObstacles() {
+      for (const obs of obstacles) {
+        if (obs.type === 'rock') drawRock(obs.x, obs.y, obs.w, obs.h);
+        else if (obs.type === 'stump') drawStump(obs.x, obs.y, obs.w, obs.h);
+        else drawPuddle(obs.x, obs.y, obs.w, obs.h);
+      }
+    }
+
+    // ===== COLLISION + STUMBLE =====
+    const ENCOURAGEMENTS = [
+      '다시 일어나는 엄마!',
+      '포기하지 않아요!',
+      '할 수 있어요!',
+      '엄마 화이팅!',
+      '조금만 더!'
+    ];
+
+    let stumbleTimer = 0;
+    let encourageText = '';
+    let encourageAlpha = 0;
+
+    function checkCollision() {
+      if (character.isInvincible) return;
+
+      const cx = character.x - character.w * 0.3;
+      const cy = character.y + character.h * 0.15;
+      const cw = character.w * 0.6;
+      const ch = character.h * 0.8;
+
+      for (const obs of obstacles) {
+        if (obs.passed) continue;
+        if (cx < obs.x + obs.w && cx + cw > obs.x &&
+            cy < obs.y + obs.h && cy + ch > obs.y) {
+          triggerStumble(obs);
+          return;
+        }
+      }
+    }
+
+    function triggerStumble(obs) {
+      gameState = 'STUMBLE';
+      stumbleTimer = 0;
+      character.anim = 'fall';
+      character.frame = 0;
+      character.frameTimer = 0;
+      character.velocityY = 0;
+      character.isGrounded = true;
+      character.y = GROUND_Y - character.h + SPRITE_GROUND_OFFSET;
+
+      const idx = obstacles.indexOf(obs);
+      if (idx !== -1) obstacles.splice(idx, 1);
+
+      encourageText = ENCOURAGEMENTS[Math.floor(Math.random() * ENCOURAGEMENTS.length)];
+      encourageAlpha = 1;
+    }
+
+    function updateStumble(dt) {
+      stumbleTimer += dt;
+
+      if (stumbleTimer > 1.0) {
+        encourageAlpha = Math.max(0, 1 - (stumbleTimer - 1.0) / 1.0);
+      }
+
+      if (stumbleTimer >= 2.0) {
+        gameState = 'RUNNING';
+        character.anim = 'walk';
+        character.frame = 0;
+        character.frameTimer = 0;
+        character.isInvincible = true;
+        character.invincibleTimer = 1.5;
+        character.blinkTimer = 0;
+        encourageText = '';
+      }
+    }
+
+    function renderEncouragement() {
+      if (!encourageText || encourageAlpha <= 0) return;
+
+      ctx.save();
+      ctx.globalAlpha = encourageAlpha;
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.shadowColor = 'rgba(0,0,0,0.5)';
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetX = 2;
+      ctx.shadowOffsetY = 2;
+
+      const floatY = character.y - 20 - stumbleTimer * 30;
+      ctx.fillText(encourageText, character.x, floatY);
+
+      ctx.restore();
+    }
+
+    // ===== ENDING =====
+    let endingTimer = 0;
+    let endingPhase = 0;
+
+    function startEnding() {
+      gameState = 'ENDING';
+      endingTimer = 0;
+      endingPhase = 0;
+      obstacles = [];
+    }
+
+    function updateEnding(dt) {
+      endingTimer += dt;
+
+      if (endingPhase === 0 && endingTimer >= 0.5) {
+        endingPhase = 1;
+        endingTimer = 0;
+      } else if (endingPhase === 1 && endingTimer >= 2.0) {
+        endingPhase = 2;
+        endingTimer = 0;
+      } else if (endingPhase === 2 && endingTimer >= 0.5) {
+        endingPhase = 3;
+        endingTimer = 0;
+      } else if (endingPhase === 3 && endingTimer >= 1.0) {
+        endingPhase = 4;
+        endingTimer = 0;
+      } else if (endingPhase === 4 && endingTimer >= 0.5) {
+        endingPhase = 5;
+        endingTimer = 0;
+      }
+    }
+
+    function renderEnding() {
+      const sky = getSkyColors(MAX_SCORE);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, GAME_H);
+      grad.addColorStop(0, rgbStr(sky.top));
+      grad.addColorStop(0.5, rgbStr(sky.bot));
+      grad.addColorStop(1, 'rgb(45,80,22)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, GAME_W, GAME_H);
+
+      if (endingPhase <= 1) {
+        const progress = endingPhase === 0 ? 0 : Math.min(endingTimer / 2.0, 1);
+        const scale = 1 - progress * 0.7;
+
+        ctx.save();
+        ctx.translate(GAME_W / 2, GAME_H / 2);
+        ctx.scale(scale, scale);
+        ctx.translate(-GAME_W / 2, -GAME_H / 2);
+
+        renderBackground(MAX_SCORE);
+        renderCharacter();
+
+        ctx.restore();
+
+        ctx.fillStyle = 'rgba(0,0,0,' + (progress * 0.3) + ')';
+        ctx.fillRect(0, 0, GAME_W, GAME_H);
+        return;
+      }
+
+      const mtnBaseY = GAME_H * 0.85;
+
+      ctx.fillStyle = 'rgba(45,80,22,0.5)';
+      ctx.beginPath();
+      ctx.moveTo(0, mtnBaseY);
+      ctx.lineTo(100, mtnBaseY - 80);
+      ctx.lineTo(200, mtnBaseY - 40);
+      ctx.lineTo(300, mtnBaseY - 100);
+      ctx.lineTo(500, mtnBaseY - 60);
+      ctx.lineTo(600, mtnBaseY - 90);
+      ctx.lineTo(700, mtnBaseY - 50);
+      ctx.lineTo(800, mtnBaseY);
+      ctx.fill();
+
+      ctx.fillStyle = '#2d5016';
+      ctx.beginPath();
+      ctx.moveTo(200, mtnBaseY);
+      ctx.lineTo(400, mtnBaseY - 200);
+      ctx.lineTo(600, mtnBaseY);
+      ctx.fill();
+
+      ctx.fillStyle = '#E8E0D0';
+      ctx.beginPath();
+      ctx.moveTo(370, mtnBaseY - 180);
+      ctx.lineTo(400, mtnBaseY - 200);
+      ctx.lineTo(430, mtnBaseY - 180);
+      ctx.fill();
+
+      ctx.fillStyle = '#1a3a0a';
+      ctx.fillRect(0, mtnBaseY, GAME_W, GAME_H - mtnBaseY);
+
+      const spr = sprites.walk;
+      if (spr) {
+        const charScale = 0.6;
+        const charW = spr.frameW * charScale;
+        const charH = spr.frameH * charScale;
+        ctx.drawImage(
+          spr.img,
+          0, 0, spr.frameW, spr.frameH,
+          400 - charW / 2, mtnBaseY - 200 - charH, charW, charH
+        );
+      }
+
+      ctx.fillStyle = 'rgba(255,200,100,0.15)';
+      ctx.beginPath();
+      ctx.arc(400, mtnBaseY - 220, 120, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.shadowColor = 'rgba(0,0,0,0.4)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 3;
+      ctx.shadowOffsetY = 3;
+
+      if (endingPhase >= 3) {
+        const alpha = endingPhase === 3 ? Math.min(endingTimer / 1.0, 1) : 1;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 48px sans-serif';
+        ctx.fillText('HAPPY BIRTHDAY', GAME_W / 2, GAME_H * 0.25);
+        ctx.globalAlpha = 1;
+      }
+
+      if (endingPhase >= 4) {
+        const alpha = endingPhase === 4 ? Math.min(endingTimer / 0.5, 1) : 1;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#FFF8DC';
+        ctx.font = '22px sans-serif';
+        ctx.fillText('사랑하는 어머니께', GAME_W / 2, GAME_H * 0.33);
+        ctx.globalAlpha = 1;
+      }
+
+      if (endingPhase >= 5) {
+        const alpha = Math.min(endingTimer / 0.5, 1);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#FFE4B5';
+        ctx.font = '16px sans-serif';
+        ctx.fillText('55번의 도전, 모두 해내셨습니다!', GAME_W / 2, GAME_H * 0.40);
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.shadowColor = 'transparent';
+    }
+
+    // ===== GAME LOOP =====
+    let lastTime = 0;
+    function gameLoop(timestamp) {
+      const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+      lastTime = timestamp;
+
+      update(dt);
+      render();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    function update(dt) {
+      if (gameState === 'RUNNING') {
+        const speed = getGameSpeed();
+        updateBackground(dt, speed);
+        updateCharacter(dt);
+        updateObstacles(dt, speed);
+        checkCollision();
+      } else if (gameState === 'STUMBLE') {
+        updateCharacter(dt);
+        updateStumble(dt);
+      } else if (gameState === 'ENDING') {
+        updateEnding(dt);
+      }
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, GAME_W, GAME_H);
+
+      if (gameState === 'RUNNING' || gameState === 'STUMBLE') {
+        renderBackground(score);
+        renderCharacter();
+        renderObstacles();
+        renderEncouragement();
+
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.shadowColor = 'rgba(0,0,0,0.3)';
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetX = 2;
+        ctx.shadowOffsetY = 2;
+        ctx.fillText(score + ' / ' + MAX_SCORE, GAME_W / 2, 40);
+        ctx.shadowColor = 'transparent';
+      } else if (gameState === 'ENDING') {
+        renderEnding();
+      }
+    }
+
+    // ===== START =====
+    requestAnimationFrame(function init(ts) {
+      lastTime = ts;
+      requestAnimationFrame(gameLoop);
+    });
+  </script>
+</body>
+</html>
