@@ -73,6 +73,19 @@
       font-family: inherit;
     }
     #password-input:focus { border-color: #5a3e2b; }
+    #start-btn {
+      display: block;
+      margin: 12px auto 0;
+      padding: 10px 40px;
+      font-size: 16px;
+      font-family: inherit;
+      background: #2d5016;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    #start-btn:active { background: #1a3a0a; }
     #start-hint {
       margin-top: 12px;
       font-size: 12px;
@@ -103,6 +116,7 @@
       <div id="start-title-num">55</div>
       <div id="start-title-sub2">STEPS</div>
       <input type="text" id="password-input" placeholder="암호를 입력하세요" autocomplete="off" autocapitalize="off">
+      <button id="start-btn">시작</button>
       <div id="start-hint">이름을 입력하면 시작됩니다</div>
       <div id="start-error"></div>
     </div>
@@ -173,20 +187,24 @@
     const passwordInput = document.getElementById('password-input');
     const startError = document.getElementById('start-error');
 
-    passwordInput.addEventListener('keydown', function(e) {
-      if (e.key === 'Enter') {
-        const val = passwordInput.value.trim();
-        if (val === PASSWORD) {
-          startOverlay.style.display = 'none';
-          gameState = 'RUNNING';
-          passwordInput.blur();
-        } else {
-          startError.textContent = '다시 시도해주세요';
-          passwordInput.classList.add('shake');
-          setTimeout(() => passwordInput.classList.remove('shake'), 400);
-        }
+    function tryPassword() {
+      const val = passwordInput.value.trim();
+      if (val === PASSWORD) {
+        startOverlay.style.display = 'none';
+        gameState = 'RUNNING';
+        passwordInput.blur();
+      } else {
+        startError.textContent = '다시 시도해주세요';
+        passwordInput.classList.add('shake');
+        setTimeout(() => passwordInput.classList.remove('shake'), 400);
       }
+    }
+
+    passwordInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') tryPassword();
     });
+
+    document.getElementById('start-btn').addEventListener('click', tryPassword);
 
     // ===== CHARACTER =====
     const GROUND_Y = GAME_H * 0.75;
